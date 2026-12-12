@@ -16,7 +16,7 @@ function redirectResult(errorOrCode: { error: string } | { code: string }, state
   for (const [key, value] of Object.entries(errorOrCode)) url.searchParams.set(key, value);
   if (state) url.searchParams.set("state", state);
   url.searchParams.set("iss", oauthOrigin());
-  return new Response(null, { status: 302, headers: { ...headers, Location: url.toString() } });
+  return new Response(null, { status: 303, headers: { ...headers, Location: url.toString() } });
 }
 export async function GET(request: Request) {
   const cookieLocale = (await cookies()).get(localeCookie)?.value;
