@@ -2,6 +2,8 @@
 
 Registro iniziale: 12 dicembre 2026. Aggiornare le fonti e la data di verifica durante il controllo quotidiano. Engram non risulta collegato a questa sessione; questo file è il registro persistente alternativo nel progetto.
 
+Approfondimento candidati Natale controllati il 12 dicembre 2026: [Terralba, Oristano e Sant’Antioco](fonti-natale-2026-approfondimento.md).
+
 ## Fonti affidabili iniziali
 
 - Regione Autonoma della Sardegna — bando e cartellone Capodanno 2026: https://www.regione.sardegna.it/notizie/cartellone-degli-eventi-di-capodanno-2026-da-martedi-3-novembre-richieste-contributi-dei-comuni
