@@ -52,16 +52,10 @@ export async function POST(request: Request) {
   const isSameOriginDocumentNavigation = request.headers.get("sec-fetch-site") === "same-origin"
     && request.headers.get("sec-fetch-mode") === "navigate"
     && request.headers.get("sec-fetch-dest") === "document";
-  const referer = request.headers.get("referer");
-  let hasSameOriginReferer = false;
-  if (referer) {
-    try { hasSameOriginReferer = new URL(referer).origin === oauthOrigin(); } catch { /* Invalid referrers are not trusted. */ }
-  }
   const isOpaqueOriginSameOriginNavigation = origin === "null"
     && isSameOriginDocumentNavigation;
   const isOriginlessSameOriginNavigation = origin === null
-    && isSameOriginDocumentNavigation
-    && hasSameOriginReferer;
+    && isSameOriginDocumentNavigation;
   if (origin !== oauthOrigin() && !isOpaqueOriginSameOriginNavigation && !isOriginlessSameOriginNavigation) return oauthError("invalid_request", 403);
   const user = await getCurrentUser();
   if (!user) return oauthError("access_denied", 401);
