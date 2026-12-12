@@ -116,7 +116,7 @@ function romeDate(value: Date) {
 
 function createServer(request: Request) {
   const server = new McpServer({ name: "sardiniafestival", version: "1.0.0" }, {
-    instructions: "Aiuta a proporre eventi in Sardegna. Prima di ogni proposta usa search_existing_events per controllare anche gli eventi PENDING; non creare mai un doppione. Se un evento esiste ma manca la copertina, usa add_poster_to_existing_event sul suo ID invece di reinserirlo. Non inventare dati mancanti; chiariscili con l'utente. Mostra un riepilogo e ottieni conferma prima di inviare o aggiornare. Se l'utente allega una copertina, includila nel campo coverImage di submit_event. Le locandine fornite via URL vengono copiate su S3. Gli eventi inviati sono in revisione e non sono pubblicati automaticamente. Non chiedere mai password o token in chat. Interpreta gli orari locali in Europe/Rome, rispettando l'ora legale, e invia date ISO 8601 UTC con suffisso Z.",
+    instructions: "Aiuta a proporre eventi in Sardegna. Prima di ogni proposta usa search_existing_events per controllare anche gli eventi PENDING; non creare mai un doppione. Se un evento esiste ma manca la copertina, usa add_poster_to_existing_event sul suo ID invece di reinserirlo. Per i Capodanni già verificati usa set_event_featured dopo la conferma dell'utente. Non inventare dati mancanti; chiariscili con l'utente. Mostra un riepilogo e ottieni conferma prima di inviare o aggiornare. Se l'utente allega una copertina, includila nel campo coverImage di submit_event. Le locandine fornite via URL vengono copiate su S3. Gli eventi inviati sono in revisione e non sono pubblicati automaticamente. Non chiedere mai password o token in chat. Interpreta gli orari locali in Europe/Rome, rispettando l'ora legale, e invia date ISO 8601 UTC con suffisso Z.",
     maxToolInputElements: 1500,
   });
 
@@ -239,6 +239,24 @@ function createServer(request: Request) {
       console.error("Aggiornamento locandina MCP non riuscito", error);
       return errorResult("Non sono riuscito ad aggiungere la locandina. L'evento non è stato modificato; riprova tra poco.");
     }
+  });
+
+  server.registerTool("set_event_featured", {
+    title: "Metti evento in evidenza",
+    description: "Aggiorna il flag di evidenza di un evento già presente senza crearne uno nuovo. Usa questa funzione soltanto per Capodanni verificati e dopo la conferma dell'utente. Richiede un account amministratore collegato.",
+    inputSchema: {
+      eventId: z.string().trim().min(1).max(100).describe("ID esatto ottenuto da search_existing_events"),
+      featured: z.boolean().describe("true per inserire in evidenza, false per rimuovere l'evidenza"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }, _meta: { securitySchemes: oauth },
+  }, async ({ eventId, featured }) => {
+    const admin = await getMcpAdmin(request);
+    if (!admin) return errorResult("L'aggiornamento dell'evidenza richiede il collegamento MCP di un account amministratore.");
+    const existing = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, status: true, featured: true } });
+    if (!existing) return errorResult("Evento non trovato. Ricontrolla l'ID con search_existing_events.");
+    if (existing.featured === featured) return textResult({ eventId, title: existing.title, status: existing.status, featured, message: "Il flag di evidenza era già impostato così; nessuna modifica necessaria." });
+    const event = await prisma.event.update({ where: { id: eventId }, data: { featured }, select: { id: true, title: true, status: true, featured: true } });
+    return textResult({ ...event, message: featured ? "Evento esistente inserito in evidenza." : "Evento rimosso dalla sezione in evidenza." });
   });
 
   server.registerTool("submit_event", {
