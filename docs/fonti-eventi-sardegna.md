@@ -170,3 +170,19 @@ Fonti di riscontro per l’elenco e i dettagli, controllate nuovamente il 12/12/
 - La scheda dedicata di [Capodanno Tortolì](https://www.capodannotortoli.it/) riporta J-Ax e gli altri appuntamenti del 31 dicembre; prima della proposta controllare ancora eventuale aggiornamento e fonte comunale.
 
 Per la raccolta editoriale usare la fonte ufficiale del singolo Comune o organizzatore come `website` e per confermare luogo, orari, accesso e immagine. Le testate locali sono fonti di scoperta e corroborazione, soprattutto quando l’annuncio istituzionale non è indicizzato. Non dedurre un orario o la gratuità dalla sola presenza dell’artista nel cartellone.
+
+## Nuovi eventi comunali a Sassari verificati il 12/12/2026
+
+Il [calendario ufficiale Turismo Sassari](https://turismosassari.it/calendario-eventi), gestito dal Settore Cultura, Turismo e Grandi Eventi del Comune, pubblica schede singole con ora, sede, prezzo, organizzatore e locandina. Sono emersi questi appuntamenti per il 13 dicembre; verificare la deduplicazione live prima dell’invio.
+
+| Evento | Data e luogo | Organizzatore / contatti | Pagina fonte | Locandina diretta |
+|---|---|---|---|---|
+| Natale in auto d’epoca | 13 dicembre, ritrovo ore 09:00 in piazza d’Italia; sfilata ore 12:15 verso Hotel Grazia Deledda; gratuito | Club Il Volante; contatto non esposto nella scheda comunale | https://turismosassari.it/calendario-eventi/evento-culturale/natale-in-auto-d-epoca | https://turismosassari.it/images/com_eventbooking/galleries/natale-in-auto-d-epoca.jpg |
+| Gli animali del Presepe incontrano i bambini | 13 dicembre, ore 10:30, Ippodromo Pinna; gratuito | AIPACAA Sassari | https://turismosassari.it/calendario-eventi/evento-culturale/gli-animali-del-presepe-incontrano-i-bambini | https://turismosassari.it/images/com_eventbooking/galleries/Locandina%20AIPACAA.jpeg |
+| In-canti di Natale in Borgata | 13 dicembre, ore 10:00, piazza Don Giovanni Sanna, Tottubella; gratuito | Associazione Santa Maria Regina | https://turismosassari.it/calendario-eventi/evento-culturale/in-canti-di-natale-in-borgata | https://turismosassari.it/images/com_eventbooking/galleries/in-canti-di-natale-in-borgata.jpeg |
+| Rigoletto di Verdi | 13 dicembre, ore 16:30, Teatro Comunale; biglietti interi da €20 a €55 | Ente Concerti Marialisa de Carolis; biglietteria 079 290881, 351 4603357, 351 4142798 | https://turismosassari.it/calendario-eventi/evento-culturale/rigoletto-di-verdi-13-dicembre | https://turismosassari.it/images/com_eventbooking/galleries/rigoletto.jpg |
+| Natale al Teatro Astra – I tre porcellini | 13 dicembre, ore 18:00, CineTeatro Astra; €9 intero / €6 ridotto; fascia 3–10 anni | I Guardiani dell’Oca; email nascosta nell’HTML, non riprodotta dal calendario | https://turismosassari.it/calendario-eventi/evento-culturale/spettacolo-teatrale/natale-al-teatro-astra-i-tre-porcellini | https://turismosassari.it/images/com_eventbooking/galleries/natale-al-teatro-astra.jpg |
+
+La notizia comunale sul cartellone “Sassari: Destinazione Natale” annuncia oltre 200 appuntamenti e indica inoltre il Sassari Beer Fest invernale dal 18 al 20 dicembre in piazza Mercato. Sede/date confermate; programma operativo, organizzatore e locandina della singola edizione vanno ancora verificati. Fonte: https://www.comune.sassari.it/it/novita/notizia/Si-accendono-le-luci-su-Sassari-destinazione-Natale/ . Il Comune indica come contatto URP `urp@comune.sassari.it` e centralino `+39 079 279111`; per Rigoletto usare i contatti specifici del teatro.
+
+Le URL delle locandine sono fonti temporanee per l’importazione: dopo il deploy di `coverImageUrl`, il server deve scaricarle e archiviarle nel bucket S3 SardiniaFestival. Salvare nelle schede la pagina evento ufficiale come fonte (`website`), non il link grafico come URL principale.
