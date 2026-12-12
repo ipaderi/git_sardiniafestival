@@ -178,12 +178,16 @@ function createServer(request: Request) {
         dates: { select: { startsAt: true, city: true, venue: true } },
       },
     });
-    return textResult({ events: events.map(({ images, ...event }) => ({ ...event, hasPoster: Boolean(event.image) || images.length > 0 })) });
+    return textResult({ events: events.map(({ images, ...event }) => ({
+      ...event,
+      hasPoster: images.length > 0 || Boolean(event.image?.startsWith("/api/images/")),
+      hasExternalImage: Boolean(event.image && !event.image.startsWith("/api/images/")),
+    })) });
   });
 
   server.registerTool("add_poster_to_existing_event", {
     title: "Aggiungi locandina a evento esistente",
-    description: "Carica su S3 e imposta la locandina solo per un evento esistente che non ha già una copertina. Non crea eventi e non sostituisce copertine esistenti. Usa solo una locandina autentica e pertinente, dopo la conferma dell'utente. Richiede un account amministratore collegato.",
+    description: "Carica la locandina su S3 e la collega al record esistente se non ha già una copertina S3. Può sostituire solo un'immagine esterna con la copia S3; non crea eventi e non sovrascrive una copertina già salvata sul portale. Usa una locandina autentica e pertinente, dopo la conferma dell'utente. Richiede un account amministratore collegato.",
     inputSchema: {
       eventId: z.string().trim().min(1).max(100).describe("ID esatto ottenuto da search_existing_events"),
       coverImageUrl: z.string().trim().url().max(4096).refine((value) => value.startsWith("https://"), "La locandina deve avere un URL HTTPS").describe("URL HTTPS pubblico diretto al file immagine autentico dell'evento"),
@@ -194,7 +198,15 @@ function createServer(request: Request) {
     if (!admin) return errorResult("L'aggiornamento delle locandine richiede il collegamento MCP di un account amministratore.");
     const existing = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, image: true, images: { where: { isCover: true }, select: { id: true } } } });
     if (!existing) return errorResult("Evento non trovato. Ricontrolla l'ID con search_existing_events.");
-    if (existing.image || existing.images.length) return errorResult(`L'evento «${existing.title}» ha già una copertina. Non è stato modificato.`);
+    if (existing.images.length) {
+      const currentS3Cover = `/api/images/${existing.images[0].id}`;
+      if (existing.image !== currentS3Cover) {
+        await prisma.event.update({ where: { id: eventId }, data: { image: currentS3Cover } });
+        return textResult({ eventId, coverImageSaved: true, message: "La copertina già presente su S3 è stata collegata al record esistente." });
+      }
+      return errorResult(`L'evento «${existing.title}» ha già una copertina su S3. Non è stato modificato.`);
+    }
+    if (existing.image?.startsWith("/api/images/")) return errorResult(`L'evento «${existing.title}» ha già una copertina su S3. Non è stato modificato.`);
     let cover: Awaited<ReturnType<typeof fetchPosterFromUrl>>;
     try { cover = await fetchPosterFromUrl(coverImageUrl); }
     catch (error) {
@@ -208,7 +220,7 @@ function createServer(request: Request) {
         const event = await tx.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, image: true, _count: { select: { images: true } } } });
         if (!event) throw new Error("EVENT_NOT_FOUND");
         const existingCover = await tx.eventImage.findFirst({ where: { eventId, isCover: true }, select: { id: true } });
-        if (event.image || existingCover) throw new Error("COVER_ALREADY_EXISTS");
+        if (event.image?.startsWith("/api/images/") || existingCover) throw new Error("COVER_ALREADY_EXISTS");
         if (event._count.images >= 20) throw new Error("EVENT_IMAGE_LIMIT");
         const created = await tx.eventImage.create({ data: {
           eventId, objectKey: key, contentType: cover.imageType.type,
