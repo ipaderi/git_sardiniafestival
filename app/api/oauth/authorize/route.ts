@@ -10,7 +10,13 @@ import en from "@/messages/en/oauth.json";
 
 export const dynamic = "force-dynamic";
 const consent = z.object({ userId: z.string(), version: z.number().int(), challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/), state: z.string().max(1024), expires: z.number().int(), nonce: z.string() });
-const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'", "X-Content-Type-Options": "nosniff" };
+const headers = {
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+  // Chromium applies form-action to redirects after a form submission.
+  "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${CHATGPT_REDIRECT_URI}; base-uri 'none'; frame-ancestors 'none'`,
+  "X-Content-Type-Options": "nosniff",
+};
 function redirectResult(errorOrCode: { error: string } | { code: string }, state: string) {
   const url = new URL(CHATGPT_REDIRECT_URI);
   for (const [key, value] of Object.entries(errorOrCode)) url.searchParams.set(key, value);
