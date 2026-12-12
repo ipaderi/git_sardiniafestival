@@ -12,6 +12,8 @@ Questa guida descrive il collegamento di SardiniaFestival a ChatGPT tramite il s
 
 Le date, le sedi e gli altri campi sono soggetti alle stesse regole di validazione degli eventi del portale. Per gli eventi itineranti occorrono i dati di ciascuna tappa; per gli eventi online serve il collegamento di partecipazione. Gli orari vanno concordati con l'utente nel fuso `Europe/Rome`; il tool riceve le date in formato ISO UTC. Per gli eventi di tipo giorno singolo, controlla che l'eventuale fine ricada nello stesso giorno: la validazione attuale controlla il numero di appuntamenti, ma non questa condizione. Le traduzioni inglesi degli eventi si possono fornire, ma non vengono generate automaticamente. Il server decide se una proposta è valida: l'assistente non deve inventare informazioni mancanti.
 
+Per la copertina `submit_event` accetta un'immagine allegata (`coverImage`) oppure un URL HTTPS diretto al file (`coverImageUrl`). Il server controlla il formato JPEG, PNG, WebP o GIF, il limite di 8 MB, i reindirizzamenti e la destinazione di rete prima di copiare il file nello storage del portale. Passare in `website` la pagina ufficiale che documenta l'evento; conservare anche la fonte della locandina nella scheda della proposta o nel registro editoriale.
+
 ## Prima di collegare ChatGPT
 
 - Configura PostgreSQL e applica le migrazioni del progetto. L'anagrafica dei comuni deve essere presente nel database.

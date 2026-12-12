@@ -37,6 +37,7 @@ type PublicEventFilters = {
   locale?: string;
   sagreOnly?: boolean;
   upcomingOnly?: boolean;
+  textSearch?: string[];
 };
 
 function eventDateLabel(dates: FestivalEvent["dates"], locale = "it") {
@@ -93,6 +94,12 @@ export async function getPublicEvents(filters: PublicEventFilters = {}): Promise
           { subcategory: { contains: "sagr", mode: "insensitive" } },
         ],
       });
+    }
+    if (filters.textSearch?.length) {
+      conditions.push({ OR: filters.textSearch.flatMap((term) => [
+        { title: { contains: term, mode: "insensitive" as const } },
+        { description: { contains: term, mode: "insensitive" as const } },
+      ]) });
     }
     if (filters.upcomingOnly && !filters.comuneId && !filters.cityName && !filters.provinceCode) conditions.push(eventUpcoming);
 

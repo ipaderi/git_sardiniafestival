@@ -7,6 +7,7 @@ import { eventCategories, slugifyCategory } from "@/lib/event-categories";
 import { eventTypes, occurrenceSchema, onlineUrlSchema, validateSchedule } from "@/lib/event-input";
 import { prepareSchedule } from "@/lib/event-schedule";
 import { validateMcpAccessToken } from "@/lib/mcp-auth";
+import { fetchPosterFromUrl } from "@/lib/mcp-poster-url";
 import { prisma } from "@/lib/prisma";
 import { deleteImage, detectImageType, putImage } from "@/lib/s3";
 import { slugify } from "@/lib/utils";
@@ -113,7 +114,7 @@ function createServer(request: Request) {
 
   server.registerTool("submit_event", {
     title: "Invia evento in revisione",
-    description: "Invia una proposta di evento in Sardegna all'account collegato per la revisione della redazione. Usa solo dopo aver riepilogato i dati e ottenuto la conferma dell'utente. Non pubblica l'evento. Se l'utente allega una copertina, passala nel campo coverImage: verrà caricata nella gallery dell'evento e usata come copertina. Accetta JPEG, PNG, WebP o GIF fino a 8 MB. Per sedi fisiche risolvi prima i comuni con search_municipalities. Per il tipo ONLINE serve un URL pubblico, per MULTI_LOCATION almeno due appuntamenti con comune e sede propri. Invia le date ISO 8601 in UTC con suffisso Z, convertendo gli orari locali Europe/Rome; non inventare data, luogo o descrizione.",
+    description: "Invia una proposta di evento in Sardegna all'account collegato per la revisione della redazione. Usa solo dopo aver riepilogato i dati e ottenuto la conferma dell'utente. Non pubblica l'evento. Per la locandina usa coverImage se è allegata in ChatGPT oppure coverImageUrl con l'URL HTTPS pubblico del file immagine; il file sarà copiato nella gallery e usato come copertina. Sono accettati JPEG, PNG, WebP o GIF fino a 8 MB. Per sedi fisiche risolvi prima i comuni con search_municipalities. Per il tipo ONLINE serve un URL pubblico, per MULTI_LOCATION almeno due appuntamenti con comune e sede propri. Invia le date ISO 8601 in UTC con suffisso Z, convertendo gli orari locali Europe/Rome; non inventare data, luogo o descrizione.",
     inputSchema: {
       title: z.string().trim().min(4).max(120).describe("Titolo originale dell'evento"),
       titleEn: z.string().trim().max(120).optional().describe("Traduzione inglese, solo se fornita"),
@@ -132,6 +133,7 @@ function createServer(request: Request) {
       website: z.string().url().max(2048).optional(),
       contactEmail: z.string().email().max(254).optional(),
       coverImage: chatGptFileSchema.optional().describe("Copertina opzionale allegata dall'utente in ChatGPT"),
+      coverImageUrl: z.string().trim().url().max(4096).refine((value) => value.startsWith("https://"), "La locandina deve avere un URL HTTPS").optional().describe("URL HTTPS pubblico diretto al file immagine della locandina"),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     _meta: { securitySchemes: oauth, "openai/fileParams": ["coverImage"] },
@@ -150,13 +152,16 @@ function createServer(request: Request) {
     if (scheduleError) return errorResult(scheduleError);
     const schedule = await prepareSchedule(input);
     if (!schedule) return errorResult("Uno o più comuni non sono validi. Cerca nuovamente il comune.");
-    let cover: Awaited<ReturnType<typeof fetchCoverImage>> | null = null;
-    if (data.coverImage) {
+    let cover: Awaited<ReturnType<typeof fetchCoverImage>> | Awaited<ReturnType<typeof fetchPosterFromUrl>> | null = null;
+    if (data.coverImage && data.coverImageUrl) return errorResult("Indica solo uno tra coverImage e coverImageUrl.");
+    if (data.coverImage || data.coverImageUrl) {
       try {
-        cover = await fetchCoverImage(data.coverImage);
+        cover = data.coverImage
+          ? await fetchCoverImage(data.coverImage)
+          : await fetchPosterFromUrl(data.coverImageUrl!);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Download copertina non riuscito.";
-        return errorResult(`${message} L'evento non è stato inviato; riprova allegando un'immagine valida.`);
+        return errorResult(`${message} L'evento non è stato inviato; controlla la locandina e riprova.`);
       }
     }
     const { dates, ...eventSchedule } = schedule;
