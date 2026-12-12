@@ -86,9 +86,37 @@ function errorResult(message: string) {
   return { isError: true, content: [{ type: "text" as const, text: message }] };
 }
 
+async function getMcpAdmin(request: Request) {
+  const account = await validateMcpAccessToken(request);
+  if (!account) return null;
+  const user = await prisma.user.findUnique({ where: { id: account.id }, select: { id: true, role: true, isActive: true } });
+  return user?.isActive && user.role === "ADMIN" ? user : null;
+}
+
+function normalizedTitle(value: string) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+}
+
+function sameEventTitle(first: string, second: string) {
+  const ignored = new Set(["a", "ad", "al", "alla", "alle", "allo", "ai", "agli", "all", "con", "da", "dal", "dalla", "dalle", "dei", "del", "della", "delle", "di", "e", "il", "in", "la", "le", "lo", "nel", "nella", "per", "su", "un", "una", "uno", "capodanno", "natale", "festa", "concerto", "evento", "2026", "2027"]);
+  const left = new Set(normalizedTitle(first).split(" ").filter((word) => word.length > 1 && !ignored.has(word)));
+  const right = new Set(normalizedTitle(second).split(" ").filter((word) => word.length > 1 && !ignored.has(word)));
+  if (!left.size || !right.size) return false;
+  if ([...left].every((word) => right.has(word)) && [...right].every((word) => left.has(word))) return true;
+  if (Math.min(left.size, right.size) >= 2 && ([...left].every((word) => right.has(word)) || [...right].every((word) => left.has(word)))) return true;
+  const overlap = [...left].filter((word) => right.has(word)).length;
+  return overlap >= 2 && overlap / new Set([...left, ...right]).size >= 0.6;
+}
+
+function romeDate(value: Date) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(value);
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
 function createServer(request: Request) {
   const server = new McpServer({ name: "sardiniafestival", version: "1.0.0" }, {
-    instructions: "Aiuta a proporre eventi in Sardegna. Non inventare dati mancanti; chiariscili con l'utente. Mostra un riepilogo e ottieni conferma prima di inviare. Se l'utente allega una copertina, includila nel campo coverImage di submit_event. Gli eventi inviati sono in revisione e non sono pubblicati automaticamente. Non chiedere mai password o token in chat. Interpreta gli orari locali in Europe/Rome, rispettando l'ora legale, e invia date ISO 8601 UTC con suffisso Z.",
+    instructions: "Aiuta a proporre eventi in Sardegna. Prima di ogni proposta usa search_existing_events per controllare anche gli eventi PENDING; non creare mai un doppione. Se un evento esiste ma manca la copertina, usa add_poster_to_existing_event sul suo ID invece di reinserirlo. Non inventare dati mancanti; chiariscili con l'utente. Mostra un riepilogo e ottieni conferma prima di inviare o aggiornare. Se l'utente allega una copertina, includila nel campo coverImage di submit_event. Le locandine fornite via URL vengono copiate su S3. Gli eventi inviati sono in revisione e non sono pubblicati automaticamente. Non chiedere mai password o token in chat. Interpreta gli orari locali in Europe/Rome, rispettando l'ora legale, e invia date ISO 8601 UTC con suffisso Z.",
     maxToolInputElements: 1500,
   });
 
@@ -112,9 +140,98 @@ function createServer(request: Request) {
     return textResult({ comuni });
   });
 
+  server.registerTool("search_existing_events", {
+    title: "Controlla eventi già presenti",
+    description: "Cerca nel catalogo SardiniaFestival, inclusi gli eventi PENDING, per verificare se una proposta esiste già. Usa questa ricerca prima di submit_event e controlla comune, data, sede e titolo per evitare doppioni. Richiede un account amministratore collegato.",
+    inputSchema: {
+      query: z.string().trim().min(2).max(120).describe("Titolo, artista o parole distintive dell'evento"),
+      comuneId: z.string().trim().max(80).optional().describe("Id del comune, se già noto"),
+      city: z.string().trim().max(80).optional().describe("Comune o città, se comuneId non è disponibile"),
+      from: z.string().datetime().optional().describe("Inizio intervallo date ISO 8601"),
+      to: z.string().datetime().optional().describe("Fine intervallo date ISO 8601"),
+    },
+    annotations: readAnnotations, _meta: { securitySchemes: oauth },
+  }, async ({ query, comuneId, city, from, to }) => {
+    const admin = await getMcpAdmin(request);
+    if (!admin) return errorResult("La ricerca del catalogo richiede il collegamento MCP di un account amministratore.");
+    const events = await prisma.event.findMany({
+      where: {
+        status: { in: [EventStatus.PENDING, EventStatus.PUBLISHED] },
+        ...(comuneId ? { comuneId } : {}),
+        ...(from || to ? { startsAt: { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lte: new Date(to) } : {}) } } : {}),
+        OR: [
+          { title: { contains: query, mode: "insensitive" } },
+          { location: { contains: query, mode: "insensitive" } },
+          { venue: { contains: query, mode: "insensitive" } },
+          { dates: { some: { city: { contains: query, mode: "insensitive" } } } },
+        ],
+        ...(city && !comuneId ? { AND: [{ OR: [
+          { location: { contains: city, mode: "insensitive" } },
+          { dates: { some: { city: { contains: city, mode: "insensitive" } } } },
+        ] }] } : {}),
+      },
+      orderBy: { startsAt: "asc" }, take: 50,
+      select: {
+        id: true, title: true, status: true, startsAt: true, location: true, venue: true,
+        image: true, featured: true,
+        images: { where: { isCover: true }, select: { id: true } },
+        dates: { select: { startsAt: true, city: true, venue: true } },
+      },
+    });
+    return textResult({ events: events.map(({ images, ...event }) => ({ ...event, hasPoster: Boolean(event.image) || images.length > 0 })) });
+  });
+
+  server.registerTool("add_poster_to_existing_event", {
+    title: "Aggiungi locandina a evento esistente",
+    description: "Carica su S3 e imposta la locandina solo per un evento esistente che non ha già una copertina. Non crea eventi e non sostituisce copertine esistenti. Usa solo una locandina autentica e pertinente, dopo la conferma dell'utente. Richiede un account amministratore collegato.",
+    inputSchema: {
+      eventId: z.string().trim().min(1).max(100).describe("ID esatto ottenuto da search_existing_events"),
+      coverImageUrl: z.string().trim().url().max(4096).refine((value) => value.startsWith("https://"), "La locandina deve avere un URL HTTPS").describe("URL HTTPS pubblico diretto al file immagine autentico dell'evento"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }, _meta: { securitySchemes: oauth },
+  }, async ({ eventId, coverImageUrl }) => {
+    const admin = await getMcpAdmin(request);
+    if (!admin) return errorResult("L'aggiornamento delle locandine richiede il collegamento MCP di un account amministratore.");
+    const existing = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, image: true, images: { where: { isCover: true }, select: { id: true } } } });
+    if (!existing) return errorResult("Evento non trovato. Ricontrolla l'ID con search_existing_events.");
+    if (existing.image || existing.images.length) return errorResult(`L'evento «${existing.title}» ha già una copertina. Non è stato modificato.`);
+    let cover: Awaited<ReturnType<typeof fetchPosterFromUrl>>;
+    try { cover = await fetchPosterFromUrl(coverImageUrl); }
+    catch (error) {
+      const message = error instanceof Error ? error.message : "Download copertina non riuscito.";
+      return errorResult(`${message} L'evento non è stato modificato; verifica l'URL della locandina.`);
+    }
+    const key = `events/${eventId}/${randomUUID()}.${cover.imageType.extension}`;
+    try {
+      await putImage(key, cover.bytes, cover.imageType.type);
+      const image = await prisma.$transaction(async (tx) => {
+        const event = await tx.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, image: true, _count: { select: { images: true } } } });
+        if (!event) throw new Error("EVENT_NOT_FOUND");
+        const existingCover = await tx.eventImage.findFirst({ where: { eventId, isCover: true }, select: { id: true } });
+        if (event.image || existingCover) throw new Error("COVER_ALREADY_EXISTS");
+        if (event._count.images >= 20) throw new Error("EVENT_IMAGE_LIMIT");
+        const created = await tx.eventImage.create({ data: {
+          eventId, objectKey: key, contentType: cover.imageType.type,
+          alt: `Locandina evento: ${event.title}`, isCover: true, sortOrder: 0,
+        } });
+        await tx.event.update({ where: { id: eventId }, data: { image: `/api/images/${created.id}` } });
+        return created;
+      }, { isolationLevel: "Serializable" });
+      return textResult({ eventId, imageId: image.id, coverImageSaved: true, message: "Locandina copiata su S3 e collegata al record esistente." });
+    } catch (error) {
+      try { await deleteImage(key); } catch { console.error("Pulizia locandina MCP S3 non riuscita"); }
+      const code = error instanceof Error ? error.message : "";
+      if (code === "COVER_ALREADY_EXISTS") return errorResult("L'evento ha già una copertina. Non è stato modificato.");
+      if (code === "EVENT_NOT_FOUND") return errorResult("Evento non trovato. Nessuna modifica applicata.");
+      if (code === "EVENT_IMAGE_LIMIT") return errorResult("L'evento ha raggiunto il limite massimo di immagini.");
+      console.error("Aggiornamento locandina MCP non riuscito", error);
+      return errorResult("Non sono riuscito ad aggiungere la locandina. L'evento non è stato modificato; riprova tra poco.");
+    }
+  });
+
   server.registerTool("submit_event", {
     title: "Invia evento in revisione",
-    description: "Invia una proposta di evento in Sardegna all'account collegato per la revisione della redazione. Usa solo dopo aver riepilogato i dati e ottenuto la conferma dell'utente. Non pubblica l'evento. Per la locandina usa coverImage se è allegata in ChatGPT oppure coverImageUrl con l'URL HTTPS pubblico del file immagine; il file sarà copiato nella gallery e usato come copertina. Sono accettati JPEG, PNG, WebP o GIF fino a 8 MB. Per sedi fisiche risolvi prima i comuni con search_municipalities. Per il tipo ONLINE serve un URL pubblico, per MULTI_LOCATION almeno due appuntamenti con comune e sede propri. Invia le date ISO 8601 in UTC con suffisso Z, convertendo gli orari locali Europe/Rome; non inventare data, luogo o descrizione.",
+    description: "Invia una proposta di evento in Sardegna all'account collegato per la revisione della redazione. Prima controlla il catalogo con search_existing_events; il server blocca i probabili doppioni per titolo, comune e data. Usa solo dopo aver riepilogato i dati e ottenuto la conferma dell'utente. Non pubblica l'evento. Per la locandina usa coverImage se è allegata in ChatGPT oppure coverImageUrl con l'URL HTTPS pubblico del file immagine; il file sarà copiato nella gallery e su S3. Sono accettati JPEG, PNG, WebP o GIF fino a 8 MB. Per sedi fisiche risolvi prima i comuni con search_municipalities. Per il tipo ONLINE serve un URL pubblico, per MULTI_LOCATION almeno due appuntamenti con comune e sede propri. Invia le date ISO 8601 in UTC con suffisso Z, convertendo gli orari locali Europe/Rome; non inventare data, luogo o descrizione.",
     inputSchema: {
       title: z.string().trim().min(4).max(120).describe("Titolo originale dell'evento"),
       titleEn: z.string().trim().max(120).optional().describe("Traduzione inglese, solo se fornita"),
@@ -152,6 +269,23 @@ function createServer(request: Request) {
     if (scheduleError) return errorResult(scheduleError);
     const schedule = await prepareSchedule(input);
     if (!schedule) return errorResult("Uno o più comuni non sono validi. Cerca nuovamente il comune.");
+    if (schedule.comuneId && data.eventType !== "ONLINE") {
+      const targetDate = schedule.startsAt;
+      const duplicateCandidates = await prisma.event.findMany({
+        where: {
+          status: { in: [EventStatus.PENDING, EventStatus.PUBLISHED] },
+          startsAt: { gte: new Date(targetDate.getTime() - 26 * 60 * 60 * 1000), lte: new Date(targetDate.getTime() + 26 * 60 * 60 * 1000) },
+          OR: [{ comuneId: schedule.comuneId }, { dates: { some: { comuneId: schedule.comuneId } } }],
+        },
+        select: { id: true, title: true, status: true, startsAt: true, comuneId: true, dates: { select: { comuneId: true } } },
+        take: 100,
+      });
+      const duplicate = duplicateCandidates.find((candidate) => {
+        const sameCity = candidate.comuneId === schedule.comuneId || candidate.dates.some((date) => date.comuneId === schedule.comuneId);
+        return sameCity && romeDate(candidate.startsAt) === romeDate(targetDate) && sameEventTitle(candidate.title, data.title);
+      });
+      if (duplicate) return errorResult(`Possibile doppione: «${duplicate.title}» è già presente per questo comune e questa data (ID ${duplicate.id}, ${duplicate.status}). Non ho creato una nuova proposta.`);
+    }
     let cover: Awaited<ReturnType<typeof fetchCoverImage>> | Awaited<ReturnType<typeof fetchPosterFromUrl>> | null = null;
     if (data.coverImage && data.coverImageUrl) return errorResult("Indica solo uno tra coverImage e coverImageUrl.");
     if (data.coverImage || data.coverImageUrl) {
