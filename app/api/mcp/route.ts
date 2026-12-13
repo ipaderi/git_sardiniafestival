@@ -115,7 +115,7 @@ function romeDate(value: Date) {
 }
 
 function createServer(request: Request) {
-  const server = new McpServer({ name: "sardiniafestival", version: "1.0.0" }, {
+  const server = new McpServer({ name: "sardiniafestival", version: "1.1.0" }, {
     instructions: "Aiuta a proporre eventi in Sardegna. Prima di ogni proposta usa search_existing_events per controllare anche gli eventi PENDING; non creare mai un doppione. Se un evento esiste ma manca la copertina, usa update_existing_event_image sul suo ID invece di reinserirlo. È valida la locandina autentica oppure una foto ufficiale specifica dell'evento pubblicata dal Comune o dall'organizzatore; ogni immagine fornita via URL viene copiata su S3. Per i Capodanni verificati usa set_event_featured. Non inventare dati mancanti; chiariscili con l'utente. Rispetta l'autorizzazione già data nella conversazione e chiedi conferma solo se non è chiara o se mancano dati necessari. submit_event determina lo stato dal ruolo attivo letto dal database al momento del salvataggio: gli amministratori attivi pubblicano direttamente, gli altri account inviano in revisione. Non chiedere mai password o token in chat. Interpreta gli orari locali in Europe/Rome, rispettando l'ora legale, e invia date ISO 8601 UTC con suffisso Z.",
     maxToolInputElements: 1500,
   });
