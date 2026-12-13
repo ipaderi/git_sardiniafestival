@@ -116,7 +116,7 @@ function romeDate(value: Date) {
 
 function createServer(request: Request) {
   const server = new McpServer({ name: "sardiniafestival", version: "1.0.0" }, {
-    instructions: "Aiuta a proporre eventi in Sardegna. Prima di ogni proposta usa search_existing_events per controllare anche gli eventi PENDING; non creare mai un doppione. Se un evento esiste ma manca la copertina, usa add_poster_to_existing_event sul suo ID invece di reinserirlo. Per i Capodanni già verificati usa set_event_featured dopo la conferma dell'utente. Non inventare dati mancanti; chiariscili con l'utente. Mostra un riepilogo e ottieni conferma prima di inviare o aggiornare. Se l'utente allega una copertina, includila nel campo coverImage di submit_event. Le locandine fornite via URL vengono copiate su S3. Gli eventi inviati sono in revisione e non sono pubblicati automaticamente. Non chiedere mai password o token in chat. Interpreta gli orari locali in Europe/Rome, rispettando l'ora legale, e invia date ISO 8601 UTC con suffisso Z.",
+    instructions: "Aiuta a proporre eventi in Sardegna. Prima di ogni proposta usa search_existing_events per controllare anche gli eventi PENDING; non creare mai un doppione. Se un evento esiste ma manca la copertina, usa update_existing_event_image sul suo ID invece di reinserirlo. È valida la locandina autentica oppure una foto ufficiale specifica dell'evento pubblicata dal Comune o dall'organizzatore; ogni immagine fornita via URL viene copiata su S3. Per i Capodanni verificati usa set_event_featured. Non inventare dati mancanti; chiariscili con l'utente. Rispetta l'autorizzazione già data nella conversazione e chiedi conferma solo se non è chiara o se mancano dati necessari. submit_event determina lo stato dal ruolo attivo letto dal database al momento del salvataggio: gli amministratori attivi pubblicano direttamente, gli altri account inviano in revisione. Non chiedere mai password o token in chat. Interpreta gli orari locali in Europe/Rome, rispettando l'ora legale, e invia date ISO 8601 UTC con suffisso Z.",
     maxToolInputElements: 1500,
   });
 
@@ -185,15 +185,11 @@ function createServer(request: Request) {
     })) });
   });
 
-  server.registerTool("add_poster_to_existing_event", {
-    title: "Aggiungi locandina a evento esistente",
-    description: "Carica la locandina su S3 e la collega al record esistente se non ha già una copertina S3. Può sostituire solo un'immagine esterna con la copia S3; non crea eventi e non sovrascrive una copertina già salvata sul portale. Usa una locandina autentica e pertinente, dopo la conferma dell'utente. Richiede un account amministratore collegato.",
-    inputSchema: {
-      eventId: z.string().trim().min(1).max(100).describe("ID esatto ottenuto da search_existing_events"),
-      coverImageUrl: z.string().trim().url().max(4096).refine((value) => value.startsWith("https://"), "La locandina deve avere un URL HTTPS").describe("URL HTTPS pubblico diretto al file immagine autentico dell'evento"),
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }, _meta: { securitySchemes: oauth },
-  }, async ({ eventId, coverImageUrl }) => {
+  const existingEventImageSchema = {
+    eventId: z.string().trim().min(1).max(100).describe("ID esatto ottenuto da search_existing_events"),
+    coverImageUrl: z.string().trim().url().max(4096).refine((value) => value.startsWith("https://"), "L'immagine deve avere un URL HTTPS").describe("URL HTTPS diretto a una locandina autentica o a una foto ufficiale specifica dell'evento"),
+  };
+  const updateExistingEventImage = async ({ eventId, coverImageUrl }: { eventId: string; coverImageUrl: string }) => {
     const admin = await getMcpAdmin(request);
     if (!admin) return errorResult("L'aggiornamento delle locandine richiede il collegamento MCP di un account amministratore.");
     const existing = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, image: true, images: { where: { isCover: true }, select: { id: true } } } });
@@ -202,7 +198,7 @@ function createServer(request: Request) {
       const currentS3Cover = `/api/images/${existing.images[0].id}`;
       if (existing.image !== currentS3Cover) {
         await prisma.event.update({ where: { id: eventId }, data: { image: currentS3Cover } });
-        return textResult({ eventId, coverImageSaved: true, message: "La copertina già presente su S3 è stata collegata al record esistente." });
+        return textResult({ eventId, coverImageSaved: true, message: "L'immagine già presente su S3 è stata collegata al record esistente." });
       }
       return errorResult(`L'evento «${existing.title}» ha già una copertina su S3. Non è stato modificato.`);
     }
@@ -224,12 +220,12 @@ function createServer(request: Request) {
         if (event._count.images >= 20) throw new Error("EVENT_IMAGE_LIMIT");
         const created = await tx.eventImage.create({ data: {
           eventId, objectKey: key, contentType: cover.imageType.type,
-          alt: `Locandina evento: ${event.title}`, isCover: true, sortOrder: 0,
+          alt: `Immagine evento: ${event.title}`, isCover: true, sortOrder: 0,
         } });
         await tx.event.update({ where: { id: eventId }, data: { image: `/api/images/${created.id}` } });
         return created;
       }, { isolationLevel: "Serializable" });
-      return textResult({ eventId, imageId: image.id, coverImageSaved: true, message: "Locandina copiata su S3 e collegata al record esistente." });
+      return textResult({ eventId, imageId: image.id, coverImageSaved: true, message: "Immagine ufficiale copiata su S3 e collegata al record esistente." });
     } catch (error) {
       try { await deleteImage(key); } catch { console.error("Pulizia locandina MCP S3 non riuscita"); }
       const code = error instanceof Error ? error.message : "";
@@ -239,7 +235,22 @@ function createServer(request: Request) {
       console.error("Aggiornamento locandina MCP non riuscito", error);
       return errorResult("Non sono riuscito ad aggiungere la locandina. L'evento non è stato modificato; riprova tra poco.");
     }
-  });
+  };
+  const existingEventImageTool = {
+    inputSchema: existingEventImageSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    _meta: { securitySchemes: oauth },
+  };
+  server.registerTool("update_existing_event_image", {
+    ...existingEventImageTool,
+    title: "Aggiorna immagine di evento esistente",
+    description: "Carica su S3 una locandina autentica o una foto ufficiale specifica dell'evento pubblicata dal Comune o dall'organizzatore e la collega all'evento esistente. Non crea eventi e non sovrascrive una copertina già salvata sul portale. Richiede un account amministratore collegato.",
+  }, updateExistingEventImage);
+  server.registerTool("add_poster_to_existing_event", {
+    ...existingEventImageTool,
+    title: "Aggiungi locandina o foto ufficiale a evento esistente",
+    description: "Compatibilità: usa update_existing_event_image. Carica su S3 una locandina autentica o una foto ufficiale specifica dell'evento e la collega al record esistente; non crea eventi e non sovrascrive una copertina già salvata sul portale. Richiede un account amministratore collegato.",
+  }, updateExistingEventImage);
 
   server.registerTool("set_event_featured", {
     title: "Metti evento in evidenza",
@@ -260,8 +271,8 @@ function createServer(request: Request) {
   });
 
   server.registerTool("submit_event", {
-    title: "Invia evento in revisione",
-    description: "Invia una proposta di evento in Sardegna all'account collegato per la revisione della redazione. Prima controlla il catalogo con search_existing_events; il server blocca i probabili doppioni per titolo, comune e data. Usa solo dopo aver riepilogato i dati e ottenuto la conferma dell'utente. Non pubblica l'evento. Per la locandina usa coverImage se è allegata in ChatGPT oppure coverImageUrl con l'URL HTTPS pubblico del file immagine; il file sarà copiato nella gallery e su S3. Sono accettati JPEG, PNG, WebP o GIF fino a 8 MB. Per sedi fisiche risolvi prima i comuni con search_municipalities. Per il tipo ONLINE serve un URL pubblico, per MULTI_LOCATION almeno due appuntamenti con comune e sede propri. Invia le date ISO 8601 in UTC con suffisso Z, convertendo gli orari locali Europe/Rome; non inventare data, luogo o descrizione.",
+    title: "Invia o pubblica evento in base al ruolo",
+    description: "Invia una proposta di evento in Sardegna. Prima controlla il catalogo con search_existing_events; il server blocca i probabili doppioni per titolo, comune e data. Il ruolo attivo viene letto dal database durante il salvataggio: gli account ADMIN pubblicano direttamente, gli altri account inviano in revisione. Rispetta l'autorizzazione già data dall'utente nella conversazione. Per l'immagine usa coverImage se è allegata in ChatGPT oppure coverImageUrl con l'URL HTTPS pubblico della locandina o della foto ufficiale specifica dell'evento; il file sarà copiato nella gallery e su S3. Sono accettati JPEG, PNG, WebP o GIF fino a 8 MB. Per sedi fisiche risolvi prima i comuni con search_municipalities. Per il tipo ONLINE serve un URL pubblico, per MULTI_LOCATION almeno due appuntamenti con comune e sede propri. Invia le date ISO 8601 in UTC con suffisso Z, convertendo gli orari locali Europe/Rome; non inventare data, luogo o descrizione.",
     inputSchema: {
       title: z.string().trim().min(4).max(120).describe("Titolo originale dell'evento"),
       titleEn: z.string().trim().max(120).optional().describe("Traduzione inglese, solo se fornita"),
@@ -279,8 +290,8 @@ function createServer(request: Request) {
       priceEn: z.string().trim().max(80).optional(),
       website: z.string().url().max(2048).optional(),
       contactEmail: z.string().email().max(254).optional(),
-      coverImage: chatGptFileSchema.optional().describe("Copertina opzionale allegata dall'utente in ChatGPT"),
-      coverImageUrl: z.string().trim().url().max(4096).refine((value) => value.startsWith("https://"), "La locandina deve avere un URL HTTPS").optional().describe("URL HTTPS pubblico diretto al file immagine della locandina"),
+      coverImage: chatGptFileSchema.optional().describe("Immagine opzionale allegata dall'utente in ChatGPT"),
+      coverImageUrl: z.string().trim().url().max(4096).refine((value) => value.startsWith("https://"), "L'immagine deve avere un URL HTTPS").optional().describe("URL HTTPS pubblico diretto alla locandina o alla foto ufficiale specifica dell'evento"),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     _meta: { securitySchemes: oauth, "openai/fileParams": ["coverImage"] },
@@ -346,9 +357,8 @@ function createServer(request: Request) {
       priceEn: data.priceEn || null,
       website: data.website || null,
       contactEmail: data.contactEmail || null,
-      status: EventStatus.PENDING,
       organizerId: user.id,
-    } satisfies Prisma.EventUncheckedCreateInput;
+    } satisfies Omit<Prisma.EventUncheckedCreateInput, "status">;
     let event: { id: string; status: EventStatus };
     if (cover) {
       const uploadedCover = cover;
@@ -356,30 +366,45 @@ function createServer(request: Request) {
       try {
         await putImage(key, uploadedCover.bytes, uploadedCover.imageType.type);
         event = await prisma.$transaction(async (tx) => {
-          const created = await tx.event.create({ data: eventData, select: { id: true, status: true } });
+          const currentUser = await tx.user.findUnique({ where: { id: user.id }, select: { id: true, role: true, isActive: true } });
+          if (!currentUser?.isActive) throw new Error("MCP_USER_INACTIVE");
+          const status = currentUser.role === "ADMIN" ? EventStatus.PUBLISHED : EventStatus.PENDING;
+          const created = await tx.event.create({ data: { ...eventData, status }, select: { id: true, status: true } });
           const image = await tx.eventImage.create({ data: {
             eventId: created.id,
             objectKey: key,
             contentType: uploadedCover.imageType.type,
-            alt: `Copertina evento: ${data.title}`,
-            altEn: data.titleEn ? `Event cover: ${data.titleEn}` : null,
+            alt: `Immagine evento: ${data.title}`,
+            altEn: data.titleEn ? `Event image: ${data.titleEn}` : null,
             isCover: true,
             sortOrder: 0,
           } });
           return tx.event.update({ where: { id: created.id }, data: { image: `/api/images/${image.id}` }, select: { id: true, status: true } });
-        });
+        }, { isolationLevel: "Serializable" });
       } catch (error) {
         try { await deleteImage(key); } catch { console.error("Pulizia copertina MCP S3 non riuscita"); }
+        if (error instanceof Error && error.message === "MCP_USER_INACTIVE") return errorResult("L'account collegato non è più attivo. L'evento non è stato creato.");
         console.error("Invio evento MCP con copertina non riuscito", error);
         return errorResult("Non sono riuscito a salvare l'evento con la copertina. L'evento non è stato inviato; riprova tra poco o invialo senza copertina.");
       }
     } else {
-      event = await prisma.event.create({ data: eventData, select: { id: true, status: true } });
+      try {
+        event = await prisma.$transaction(async (tx) => {
+          const currentUser = await tx.user.findUnique({ where: { id: user.id }, select: { id: true, role: true, isActive: true } });
+          if (!currentUser?.isActive) throw new Error("MCP_USER_INACTIVE");
+          const status = currentUser.role === "ADMIN" ? EventStatus.PUBLISHED : EventStatus.PENDING;
+          return tx.event.create({ data: { ...eventData, status }, select: { id: true, status: true } });
+        }, { isolationLevel: "Serializable" });
+      } catch (error) {
+        if (error instanceof Error && error.message === "MCP_USER_INACTIVE") return errorResult("L'account collegato non è più attivo. L'evento non è stato creato.");
+        console.error("Invio evento MCP non riuscito", error);
+        return errorResult("Non sono riuscito a salvare l'evento. Non è stato creato; riprova tra poco.");
+      }
     }
     const dashboardUrl = process.env.NEXT_PUBLIC_SITE_URL
       ? new URL("/it/dashboard", process.env.NEXT_PUBLIC_SITE_URL).toString()
       : null;
-    return textResult({ reference: event.id, status: event.status, dashboardUrl, coverImageSaved: Boolean(cover), message: `Evento inviato alla redazione${cover ? " con copertina" : ""}. È in revisione e non è ancora pubblicato.` });
+    return textResult({ reference: event.id, status: event.status, dashboardUrl, coverImageSaved: Boolean(cover), message: event.status === EventStatus.PUBLISHED ? `Evento pubblicato direttamente dall'account amministratore${cover ? " con immagine su S3" : ""}.` : `Evento inviato alla redazione${cover ? " con immagine su S3" : ""}; è in revisione e non è pubblicato.` });
   });
   return server;
 }
