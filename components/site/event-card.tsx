@@ -10,6 +10,7 @@ import { Heart, MapPin, ArrowUpRight, Globe2 } from "lucide-react";
 import type { FestivalEvent } from "@/lib/public-events";
 import { categoryName } from "@/lib/event-categories";
 import { EVENT_COVER_PLACEHOLDER } from "@/lib/event-cover";
+import { LoadingImage } from "@/components/site/loading-image";
 
 export function EventCard({ ongoing, event, priority = false, locale = "it" }: { event: FestivalEvent; ongoing?: boolean; priority?: boolean; locale?: string }) {
   const [saved, setSaved] = useState(false);
@@ -23,7 +24,7 @@ export function EventCard({ ongoing, event, priority = false, locale = "it" }: {
   return (
     <article className="group overflow-hidden rounded-2xl border border-slate-200/80 bg-white transition duration-300 hover:-translate-y-1 hover:shadow-[0_16px_45px_rgba(8,40,72,.12)]">
       <Link href={`/${locale}/event/${event.slug}`} className="focus-ring relative block aspect-[1.52/1] overflow-hidden bg-gradient-to-br from-[#0b4560] via-[#087c78] to-[#e0a776]">
-        <img src={event.image || EVENT_COVER_PLACEHOLDER} alt="" loading={priority ? "eager" : "lazy"} className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]" />
+        <LoadingImage src={event.image || EVENT_COVER_PLACEHOLDER} fallback={EVENT_COVER_PLACEHOLDER} alt="" loading={priority ? "eager" : "lazy"} className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]" />
         <span className="absolute left-3 top-3 max-w-[88%] rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-bold text-ink shadow-sm">{ongoing && <strong className="mr-2 text-sea">{locale === "en" ? "Ongoing" : "In corso"}</strong>}{event.dateLabel}</span>
         {event.featured && <span className="absolute bottom-3 left-3 rounded-full bg-ink/85 px-3 py-1 text-[10px] font-bold uppercase tracking-[.1em] text-white">{dictionary(locale, publicIt, publicEn).featured}</span>}
       </Link>

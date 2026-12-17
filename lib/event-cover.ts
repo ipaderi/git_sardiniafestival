@@ -1,1 +1,1 @@
-export const EVENT_COVER_PLACEHOLDER = "/event-cover-placeholder.svg";
+export const EVENT_COVER_PLACEHOLDER = "/brand/event-cover-placeholder.svg";
