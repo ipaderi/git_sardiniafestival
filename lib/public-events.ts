@@ -107,6 +107,7 @@ export async function getPublicEvents(filters: PublicEventFilters = {}): Promise
       where: { status: "PUBLISHED", AND: conditions },
       include: {
         comune: { select: { slug: true, provinceCode: true } },
+        images: { where: { isCover: true }, take: 1, select: { id: true } },
         dates: { include: { comune: { select: { slug: true, provinceCode: true } } }, orderBy: [{ startsAt: "asc" }, { sortOrder: "asc" }] },
         pois: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] },
       },
@@ -155,7 +156,7 @@ export async function getPublicEvents(filters: PublicEventFilters = {}): Promise
         date: cardDates[0].startsAt.slice(0, 10),
         dateLabel: eventDateLabel(cardDates, filters.locale),
         price: (filters.locale === "en" ? event.priceEn || event.price : event.price) || dictionary(filters.locale, publicIt, publicEn).priceDetails,
-        image: event.image || "",
+        image: event.image?.trim() || (event.images[0] ? `/api/images/${encodeURIComponent(event.images[0].id)}` : ""),
         featured: event.featured,
         description: getLocalizedDescription(event.description, event.descriptionTranslations, filters.locale || "it"),
         subcategory: event.subcategory,
