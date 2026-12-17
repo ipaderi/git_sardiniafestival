@@ -15,6 +15,8 @@ export type EventMapMarker = {
   latitude: number;
   longitude: number;
   kind?: "event" | "poi";
+  startsAt?: number;
+  ongoing?: boolean;
   approximate?: boolean;
 };
 
@@ -62,7 +64,9 @@ export function EventMap({ markers, center, zoom = 7.6, className = "", locale =
       for (const point of markers) {
         if (!Number.isFinite(point.latitude) || !Number.isFinite(point.longitude)) continue;
         const key = `${point.latitude.toFixed(6)},${point.longitude.toFixed(6)}`;
-        groups.set(key, [...(groups.get(key) ?? []), point]);
+        const existing = groups.get(key);
+        if (existing) existing.push(point);
+        else groups.set(key, [point]);
       }
       const locations = [...groups.values()];
       for (const group of locations) {
@@ -72,24 +76,50 @@ export function EventMap({ markers, center, zoom = 7.6, className = "", locale =
         }).addTo(map);
         const popup = document.createElement("div");
         popup.className = "sf-map-popup";
-        for (const [index, point] of group.entries()) {
-          const item = document.createElement("div");
-          item.style.display = "grid";
-          item.style.gap = "4px";
-          if (index) item.style.marginTop = "12px";
-          const kind = document.createElement("span");
-          kind.className = "sf-map-popup__eyebrow";
-          kind.textContent = point.kind === "poi" ? (dictionary(locale, publicIt, publicEn).pointOfInterest) : (dictionary(locale, publicIt, publicEn).event);
-          const link = document.createElement("a");
-          link.className = "sf-map-popup__title";
-          link.href = point.href;
-          link.textContent = point.title;
-          const place = document.createElement("span");
-          place.className = "sf-map-popup__place";
-          place.textContent = [point.place, point.approximate ? (dictionary(locale, publicIt, publicEn).approximateLocationTownCentre) : ""].filter(Boolean).join(" · ");
-          item.append(kind, link, place);
-          popup.append(item);
-        }
+        group.sort((a,b) => (a.startsAt ?? Infinity) - (b.startsAt ?? Infinity));
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "mt-3 cursor-pointer text-sm font-bold text-sea";
+        more.textContent = locale === "en" ? "Show more" : "Mostra altro";
+        let count = 0;
+        const showMore = () => {
+          more.remove();
+          for (const point of group.slice(count, count + 3)) {
+            const index = count++;
+            const item = document.createElement("div");
+            item.style.display = "grid";
+            item.style.gap = "4px";
+            if (index) item.style.marginTop = "12px";
+            const kind = document.createElement("span");
+            kind.className = "sf-map-popup__eyebrow";
+            kind.textContent = point.kind === "poi" ? (dictionary(locale, publicIt, publicEn).pointOfInterest) : (dictionary(locale, publicIt, publicEn).event);
+            if (point.startsAt !== undefined) {
+              const when = new Date(point.startsAt).toLocaleString(locale, {
+                timeZone: "Europe/Rome", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
+              });
+              kind.textContent = point.ongoing ? (locale === "en" ? "Ongoing" : "In corso") + " · " + when : when;
+            }
+            const link = document.createElement("a");
+            link.className = "sf-map-popup__title";
+            link.href = point.href;
+            link.textContent = point.title;
+            const place = document.createElement("span");
+            place.className = "sf-map-popup__place";
+            place.textContent = [point.place, point.approximate ? (dictionary(locale, publicIt, publicEn).approximateLocationTownCentre) : ""].filter(Boolean).join(" · ");
+            item.append(kind, link, place);
+            popup.append(item);
+          }
+          if (count < group.length) popup.append(more);
+        };
+        more.onclick = () => {
+          const offset = popup.scrollTop;
+          showMore();
+          marker.getPopup()?.update();
+          popup.scrollTop = offset;
+        };
+        popup.style.maxHeight = "min(260px, 42vh)";
+        popup.style.overflowY = "auto";
+        showMore();
         marker.bindPopup(popup);
       }
 

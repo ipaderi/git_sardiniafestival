@@ -17,16 +17,16 @@ function validCoordinates(point: Coordinates | null | undefined): point is { lat
 }
 
 /** Resolve map points only for the events already selected by the page filters. */
-export async function getEventMapMarkers(eventIds: string[], filters: { city?: string; from?: string; locale?: string } = {}): Promise<EventMapMarker[]> {
+export async function getEventMapMarkers(eventIds: string[], filters: { now?: number; city?: string; from?: string; locale?: string } = {}): Promise<EventMapMarker[]> {
   if (!eventIds.length) return [];
   try {
     const events = await prisma.event.findMany({
       where: { id: { in: eventIds }, status: "PUBLISHED", eventType: { not: "ONLINE" } },
       select: {
-        id: true, slug: true, title: true, eventType: true, location: true,
+        id: true, slug: true, title: true, eventType: true, startsAt: true, endsAt: true, location: true,
         venue: true, address: true, latitude: true, longitude: true,
         comune: { select: { latitude: true, longitude: true } },
-        dates: { select: { id: true, startsAt: true, endsAt: true, city: true, venue: true, address: true, latitude: true, longitude: true, comune: { select: { latitude: true, longitude: true } } } },
+        dates: { orderBy: { startsAt: "asc" }, select: { id: true, startsAt: true, endsAt: true, city: true, venue: true, address: true, latitude: true, longitude: true, comune: { select: { latitude: true, longitude: true } } } },
       },
     });
     const missingNames = new Set<string>();
@@ -40,13 +40,18 @@ export async function getEventMapMarkers(eventIds: string[], filters: { city?: s
     const comuniBySlug = new Map(legacyComuni.map((comune) => [comune.slug, comune]));
     const markers: EventMapMarker[] = [];
     for (const event of events) {
-      const places = event.eventType === "MULTI_LOCATION" && event.dates.length ? event.dates.filter((date) =>
-        (!filters.city || date.city?.toLocaleLowerCase("it-IT") === filters.city.toLocaleLowerCase("it-IT")) &&
+      const dates = (event.dates.length ? event.dates : [event]).filter(date =>
+        (filters.now === undefined || (date.endsAt ?? date.startsAt).getTime() >= filters.now) &&
         (!filters.from || dateInRome(date.endsAt ?? date.startsAt) >= filters.from)
-      ).map((date) => ({
-        id: date.id, city: date.city, venue: date.venue, address: date.address,
-        point: date, comune: date.comune,
-      })) : [{ id: event.id, city: event.location, venue: event.venue, address: event.address, point: event, comune: event.comune }];
+      );
+      if (!dates.length) continue;
+      const eligible = new Set(dates.map(date => date.id));
+      const places = event.eventType === "MULTI_LOCATION" && event.dates.length
+        ? event.dates.filter(date => eligible.has(date.id) &&
+          (!filters.city || date.city?.toLocaleLowerCase("it-IT") === filters.city.toLocaleLowerCase("it-IT")))
+          .map(date => ({ ...date, point: date, time: date }))
+        : [{ id: event.id, city: event.location, venue: event.venue, address: event.address,
+            point: event, comune: event.comune, time: dates[0] }];
       const seen = new Set<string>();
       for (const place of places) {
         const fallback = place.comune ?? (place.city ? comuniBySlug.get(slugifyComune(place.city)) : null);
@@ -60,6 +65,8 @@ export async function getEventMapMarkers(eventIds: string[], filters: { city?: s
           id: `${event.id}-${place.id}`, title: event.title,
           place: [place.venue, place.address, place.city].filter(Boolean).join(", "),
           href: `/${filters.locale || "it"}/event/${event.slug}`, latitude: point.latitude, longitude: point.longitude,
+          startsAt: place.time.startsAt.getTime(),
+          ongoing: filters.now !== undefined && place.time.startsAt.getTime() <= filters.now,
           approximate: !exact,
         });
       }

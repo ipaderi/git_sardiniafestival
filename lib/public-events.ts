@@ -6,6 +6,7 @@ import publicEn from "@/messages/en/public.json";
 import { getLocalizedDescription } from "@/lib/localized-text";
 
 export type FestivalEvent = {
+  seriesSource?: string;
   id: string;
   eventType: "SINGLE_DAY" | "MULTI_DAY" | "MULTI_LOCATION" | "ONLINE";
   cityFiltered: boolean;
@@ -40,7 +41,7 @@ type PublicEventFilters = {
   textSearch?: string[];
 };
 
-function eventDateLabel(dates: FestivalEvent["dates"], locale = "it") {
+export function eventDateLabel(dates: FestivalEvent["dates"], locale = "it") {
   const first = dates[0];
   const start = new Date(first.startsAt);
   const end = first.endsAt ? new Date(first.endsAt) : null;
@@ -145,6 +146,7 @@ export async function getPublicEvents(filters: PublicEventFilters = {}): Promise
       }));
       return {
         id: event.id,
+        seriesSource: event.website?.match(/^https?:\/\/[^/]+\/[^?#/]+/i) ? event.website : undefined,
         eventType: event.eventType,
         cityFiltered: Boolean(filters.comuneId || filters.cityName),
         slug: event.slug,
