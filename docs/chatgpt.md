@@ -1,5 +1,21 @@
 # SardiniaFestival in ChatGPT
 
+## Aggiornare eventi esistenti
+
+Con un account amministratore collegato, cerca prima il titolo breve con
+`search_existing_events`, senza filtri di comune o data. Usa l'ID restituito
+con `update_existing_event` per correggere i dati della scheda.
+
+Il campo facoltativo `schedule` sostituisce l'intero calendario. Includi tutte
+le date verificate, comprese quelle già presenti. Per una tournée usa
+`MULTI_LOCATION` con `comuneId` e `venue` per ogni tappa. Per repliche
+nella stessa sede usa `MULTI_DAY`. Gli orari sono in UTC.
+
+Il campo `cancelled: true` segna un evento annullato e lo rimuove
+dall'evidenza. Usalo solo dopo aver verificato l'annullamento. Per duplicati
+accertati, conserva una scheda con il calendario completo e annulla le altre
+solo dopo aver verificato che rappresentino la stessa iniziativa.
+
 Questa guida descrive il collegamento di SardiniaFestival a ChatGPT tramite il server MCP del portale. Un organizzatore può cercare un comune, consultare le categorie e proporre un evento direttamente nella conversazione. Per inviare la proposta deve collegare il proprio account SardiniaFestival e autorizzare l'accesso.
 
 ## Come funziona
