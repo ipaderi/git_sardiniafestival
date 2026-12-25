@@ -172,10 +172,10 @@ function createServer(request: Request) {
       },
       orderBy: { startsAt: "asc" }, take: 50,
       select: {
-        id: true, title: true, status: true, startsAt: true, location: true, venue: true,
+        id: true, title: true, status: true, eventType: true, startsAt: true, endsAt: true, comuneId: true, location: true, venue: true,
         image: true, featured: true,
         images: { where: { isCover: true }, select: { id: true } },
-        dates: { select: { startsAt: true, city: true, venue: true } },
+        dates: { orderBy: { startsAt: "asc" }, select: { startsAt: true, endsAt: true, comuneId: true, city: true, venue: true, address: true, label: true, labelEn: true, latitude: true, longitude: true } },
       },
     });
     return textResult({ events: events.map(({ images, ...event }) => ({
@@ -251,6 +251,64 @@ function createServer(request: Request) {
     title: "Aggiungi locandina o foto ufficiale a evento esistente",
     description: "Compatibilità: usa update_existing_event_image. Carica su S3 una locandina autentica o una foto ufficiale specifica dell'evento e la collega al record esistente; non crea eventi e non sovrascrive una copertina già salvata sul portale. Richiede un account amministratore collegato.",
   }, updateExistingEventImage);
+
+  server.registerTool("update_existing_event", {
+    title: "Aggiorna evento esistente",
+    description: "Modifica un evento PENDING o PUBLISHED già trovato con search_existing_events. Consente di correggere dati, sostituire il calendario completo con tutte le tappe verificate o segnare un annullamento. I campi omessi restano invariati. Richiede un amministratore.",
+    inputSchema: {
+      eventId: z.string().trim().min(1).max(100).describe("ID esatto ottenuto dalla ricerca"),
+      title: z.string().trim().min(4).max(120).optional(),
+      description: z.string().trim().min(30).max(5000).optional(),
+      category: z.string().trim().refine((value) => eventCategories.some((category) => category.name === value)).optional(),
+      price: z.string().trim().max(80).nullable().optional(),
+      website: z.string().url().max(2048).nullable().optional(),
+      contactEmail: z.string().email().max(254).nullable().optional(),
+      cancelled: z.literal(true).optional().describe("Imposta CANCELLED solo per un annullamento verificato"),
+      schedule: z.object({
+        eventType: z.enum(eventTypes),
+        comuneId: z.string().trim().max(80).optional(),
+        venue: z.string().trim().max(120).optional(),
+        onlineUrl: onlineUrlSchema,
+        dates: z.array(occurrenceSchema).min(1).max(100),
+      }).strict().optional().describe("Calendario completo sostitutivo. Per MULTI_LOCATION indicare comuneId e venue in ogni tappa."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    _meta: { securitySchemes: oauth },
+  }, async ({ eventId, schedule: input, cancelled, ...fields }) => {
+    if (!await getMcpAdmin(request)) return errorResult("L'aggiornamento richiede un account amministratore.");
+    if (!input && !cancelled && !Object.values(fields).some((value) => value !== undefined)) {
+      return errorResult("Indica almeno un campo da aggiornare.");
+    }
+    if (input) {
+      const error = validateSchedule(input);
+      if (error) return errorResult(error);
+    }
+    const schedule = input ? await prepareSchedule(input) : null;
+    if (input && !schedule) return errorResult("Uno o più comuni non sono validi.");
+    try {
+      const result = await prisma.$transaction(async (tx) => {
+        const existing = await tx.event.findUnique({ where: { id: eventId }, select: { status: true } });
+        if (!existing || ![EventStatus.PENDING, EventStatus.PUBLISHED].some((status) => status === existing.status)) return null;
+        const { dates, ...scheduleFields } = schedule ?? { dates: [] };
+        const scheduleData = schedule ? {
+          ...scheduleFields,
+          address: input?.eventType === "MULTI_LOCATION" ? dates[0].address : null,
+          latitude: input?.eventType === "MULTI_LOCATION" ? dates[0].latitude : null,
+          longitude: input?.eventType === "MULTI_LOCATION" ? dates[0].longitude : null,
+          dates: { deleteMany: {}, create: dates },
+        } : {};
+        return tx.event.update({
+          where: { id: eventId },
+          data: { ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)), ...scheduleData, ...(cancelled ? { status: EventStatus.CANCELLED, featured: false } : {}) },
+          select: { id: true, title: true, status: true, eventType: true, updatedAt: true },
+        });
+      }, { isolationLevel: "Serializable" });
+      return result ? textResult(result) : errorResult("Evento non trovato o non aggiornabile. Ricontrolla l'ID.");
+    } catch (error) {
+      console.error("Aggiornamento evento MCP non riuscito", error);
+      return errorResult("Aggiornamento non riuscito. Ricontrolla l'evento prima di riprovare.");
+    }
+  });
 
   server.registerTool("set_event_featured", {
     title: "Metti evento in evidenza",
