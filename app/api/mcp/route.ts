@@ -8,6 +8,7 @@ import { eventTypes, occurrenceSchema, onlineUrlSchema, validateSchedule } from 
 import { prepareSchedule } from "@/lib/event-schedule";
 import { validateMcpAccessToken } from "@/lib/mcp-auth";
 import { fetchPosterFromUrl } from "@/lib/mcp-poster-url";
+import { patchEvent, updateSchema } from "@/lib/patch-event";
 import { prisma } from "@/lib/prisma";
 import { deleteImage, detectImageType, putImage } from "@/lib/s3";
 import { slugify } from "@/lib/utils";
@@ -115,8 +116,8 @@ function romeDate(value: Date) {
 }
 
 function createServer(request: Request) {
-  const server = new McpServer({ name: "sardiniafestival", version: "1.1.0" }, {
-    instructions: "Aiuta a proporre eventi in Sardegna. Prima di ogni proposta usa search_existing_events per controllare anche gli eventi PENDING; non creare mai un doppione. Se un evento esiste ma manca la copertina, usa update_existing_event_image sul suo ID invece di reinserirlo. È valida la locandina autentica oppure una foto ufficiale specifica dell'evento pubblicata dal Comune o dall'organizzatore; ogni immagine fornita via URL viene copiata su S3. Per i Capodanni verificati usa set_event_featured. Non inventare dati mancanti; chiariscili con l'utente. Rispetta l'autorizzazione già data nella conversazione e chiedi conferma solo se non è chiara o se mancano dati necessari. submit_event determina lo stato dal ruolo attivo letto dal database al momento del salvataggio: gli amministratori attivi pubblicano direttamente, gli altri account inviano in revisione. Non chiedere mai password o token in chat. Interpreta gli orari locali in Europe/Rome, rispettando l'ora legale, e invia date ISO 8601 UTC con suffisso Z.",
+  const server = new McpServer({ name: "sardiniafestival", version: "1.2.0" }, {
+    instructions: "Aiuta a proporre eventi in Sardegna. Prima di ogni proposta usa search_existing_events per controllare anche gli eventi PENDING; non creare mai un doppione. Per modifiche verificate usa get_published_event e poi update_published_event. Se un evento esiste ma manca la copertina, usa update_existing_event_image sul suo ID invece di reinserirlo. È valida la locandina autentica oppure una foto ufficiale specifica dell'evento pubblicata dal Comune o dall'organizzatore; ogni immagine fornita via URL viene copiata su S3. Per i Capodanni verificati usa set_event_featured. Non inventare dati mancanti; chiariscili con l'utente. Rispetta l'autorizzazione già data nella conversazione e chiedi conferma solo se non è chiara o se mancano dati necessari. submit_event determina lo stato dal ruolo attivo letto dal database al momento del salvataggio: gli amministratori attivi pubblicano direttamente, gli altri account inviano in revisione. Non chiedere mai password o token in chat. Interpreta gli orari locali in Europe/Rome, rispettando l'ora legale, e invia date ISO 8601 UTC con suffisso Z.",
     maxToolInputElements: 1500,
   });
 
@@ -183,6 +184,64 @@ function createServer(request: Request) {
       hasPoster: images.length > 0 || Boolean(event.image?.startsWith("/api/images/")),
       hasExternalImage: Boolean(event.image && !event.image.startsWith("/api/images/")),
     })) });
+  });
+
+  const eventKey = z.string().trim().min(1).max(100);
+  server.registerTool("get_published_event", {
+    title: "Leggi scheda pubblicata",
+    description: "Solo ADMIN. Leggi i dati completi e la versione prima di correggere un evento.",
+    inputSchema: { eventId: eventKey },
+    annotations: readAnnotations, _meta: { securitySchemes: oauth },
+  }, async ({ eventId }) => {
+    if (!await getMcpAdmin(request)) return errorResult("Accesso amministratore richiesto.");
+    const event = await prisma.event.findFirst({
+      where: { id: eventId, status: "PUBLISHED" },
+      select: {
+        id: true, updatedAt: true, title: true, titleEn: true, description: true, descriptionTranslations: true,
+        category: true, subcategory: true, subcategoryEn: true, website: true, contactEmail: true,
+        price: true, priceEn: true, eventType: true, onlineUrl: true, startsAt: true, endsAt: true,
+        comuneId: true, location: true, venue: true, address: true, latitude: true, longitude: true,
+        dates: { orderBy: { startsAt: "asc" }, select: {
+          startsAt: true, endsAt: true, label: true, labelEn: true, comuneId: true, city: true,
+          venue: true, address: true, latitude: true, longitude: true, province: true,
+        } },
+      },
+    });
+    return event ? textResult(event) : errorResult("Evento pubblicato non trovato.");
+  });
+
+  const changesSchema = updateSchema.omit({
+    featured: true, startsAt: true, endsAt: true, location: true, province: true,
+  }).extend({
+    status: z.literal("CANCELLED").optional(),
+    website: z.string().url().regex(/^https?:\/\//i).optional(),
+  });
+  server.registerTool("update_published_event", {
+    title: "Correggi evento pubblicato",
+    description: "Solo ADMIN. Usa ID e updatedAt di get_published_event. Invia solo campi cambiati e verificati. dates sostituisce TUTTO il calendario, conserva le altre tappe. Orari UTC Z. CANCELLED solo per annullamento ufficiale.",
+    inputSchema: { eventId: eventKey, expectedUpdatedAt: z.string().datetime(), changes: changesSchema },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false }, _meta: { securitySchemes: oauth },
+  }, async ({ eventId, expectedUpdatedAt, changes }) => {
+    const admin = await getMcpAdmin(request);
+    if (!admin) return errorResult("Accesso amministratore richiesto.");
+    if (!Object.keys(changes).length) return errorResult("Nessuna modifica indicata.");
+    if (changes.dates) {
+      const keys = changes.dates.map(d => JSON.stringify([Date.parse(d.startsAt), d.comuneId, d.venue?.toLowerCase()]));
+      if (new Set(keys).size !== keys.length) return errorResult("Appuntamento duplicato.");
+    }
+    try {
+      return await prisma.$transaction(async tx => {
+        const active = await tx.user.findFirst({ where: { id: admin.id, role: "ADMIN", isActive: true }, select: { id: true } });
+        if (!active) return errorResult("Accesso amministratore richiesto.");
+        const response = await patchEvent(request, eventId, changes, tx, new Date(expectedUpdatedAt));
+        const result = await response.json();
+        if (!response.ok) return errorResult(result.error);
+        const { id, title, status, updatedAt } = result.event;
+        return textResult({ id, title, status, updatedAt, changedFields: Object.keys(changes) });
+      });
+    } catch {
+      return errorResult("Aggiornamento non confermato. Rileggi la scheda prima di riprovare.");
+    }
   });
 
   const existingEventImageSchema = {

@@ -4,14 +4,14 @@ import type { ScheduleInput } from "@/lib/event-input";
 const textOrNull = (value?: string | null) => value?.trim() || null;
 
 /** Normalize dates and resolve every physical venue against the seeded municipalities. */
-export async function prepareSchedule(schedule: ScheduleInput) {
+export async function prepareSchedule(schedule: ScheduleInput, db: Pick<typeof prisma, "comune"> = prisma) {
   const dates = [...schedule.dates].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
   const isMultiLocation = schedule.eventType === "MULTI_LOCATION";
   const isOnline = schedule.eventType === "ONLINE";
   const first = dates[0];
   const firstComuneId = isOnline ? null : textOrNull(isMultiLocation ? first.comuneId : schedule.comuneId);
   const ids = [...new Set([firstComuneId, ...dates.map((date) => isMultiLocation ? textOrNull(date.comuneId) : null)].filter((id): id is string => !!id))];
-  const comuni = ids.length ? await prisma.comune.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, provinceCode: true } }) : [];
+  const comuni = ids.length ? await db.comune.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, provinceCode: true } }) : [];
   const comuniById = new Map(comuni.map((comune) => [comune.id, comune]));
   if (ids.some((id) => !comuniById.has(id))) return null;
   const firstComune = firstComuneId ? comuniById.get(firstComuneId) : null;
